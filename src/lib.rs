@@ -1,3 +1,6 @@
+//! A three-state alternative to [`Option`] for fields that may be missing,
+//! explicitly null, or present with a value.
+
 use std::ops::{Deref, DerefMut};
 
 #[cfg(feature = "serde")]
@@ -6,10 +9,13 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[cfg(feature = "serde")]
 pub use optional_fields_serde_macro::serde_optional_fields;
 
+/// A field that can be missing, present with a value, or present as null.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Field<T> {
+    /// The field was not present.
     #[default]
     Missing,
+    /// The field was present, either with a value (`Some`) or explicitly null (`None`).
     Present(Option<T>),
 }
 
@@ -185,7 +191,7 @@ impl<T> Field<T> {
     /// the result of a function call, it is recommended to use [`map_or_else`],
     /// which is lazily evaluated.
     ///
-    /// [`map_or_else`]: Option::map_or_else
+    /// [`map_or_else`]: Field::map_or_else
     ///
     /// # Examples
     ///
@@ -206,18 +212,18 @@ impl<T> Field<T> {
         }
     }
 
-    /// Applies a function to the value contained in `Present` (if any),
-    /// or returns the provided default (if not).
+    /// Applies a function to the option contained in `Present`, or returns the
+    /// provided default if the field is [`Missing`].
     ///
     /// # Examples
     ///
     /// ```
     /// # use optional_field::Field::{*, self};
     /// let x = Present(Some("foo"));
-    /// assert_eq!(x.map_or(42, |v| v.len()), 3);
+    /// assert_eq!(x.map_present_or(None, |v| v.map(|s| s.len())), Some(3));
     ///
     /// let x: Field<&str> = Missing;
-    /// assert_eq!(x.map_or(42, |v| v.len()), 42);
+    /// assert_eq!(x.map_present_or(Some(42), |v| v.map(|s| s.len())), Some(42));
     /// ```
     #[inline]
     pub fn map_present_or<U, F: FnOnce(Option<T>) -> Option<U>>(
@@ -243,7 +249,7 @@ impl<T> Field<T> {
     /// let x = Present(Some("foo"));
     /// assert_eq!(x.map_or_else(|| 2 * k, |v| v.len()), 3);
     ///
-    /// let x: Option<&str> = None;
+    /// let x: Field<&str> = Present(None);
     /// assert_eq!(x.map_or_else(|| 2 * k, |v| v.len()), 42);
     /// ```
     #[inline]
@@ -255,8 +261,8 @@ impl<T> Field<T> {
         }
     }
 
-    /// Computes a default function result (if missing), or
-    /// applies a different function to the contained value (if any).
+    /// Computes a default option if the field is [`Missing`], or applies a
+    /// function to the option contained in `Present`.
     ///
     /// # Examples
     ///
@@ -265,10 +271,10 @@ impl<T> Field<T> {
     /// let k = 21;
     ///
     /// let x = Present(Some("foo"));
-    /// assert_eq!(x.map_or_else(|| 2 * k, |v| v.len()), 3);
+    /// assert_eq!(x.map_present_or_else(|| Some(2 * k), |v| v.map(|s| s.len())), Some(3));
     ///
-    /// let x: Option<&str> = None;
-    /// assert_eq!(x.map_or_else(|| 2 * k, |v| v.len()), 42);
+    /// let x: Field<&str> = Missing;
+    /// assert_eq!(x.map_present_or_else(|| Some(2 * k), |v| v.map(|s| s.len())), Some(42));
     /// ```
     #[inline]
     pub fn map_present_or_else<U, D: FnOnce() -> Option<U>, F: FnOnce(Option<T>) -> Option<U>>(
@@ -412,7 +418,7 @@ impl<T> Field<T> {
         }
     }
 
-    /// Returns the contained [`Present`] value or a provided default.
+    /// Returns the option contained in `Present` or a provided default.
     ///
     /// # Examples
     ///
@@ -447,7 +453,7 @@ impl<T> Field<T> {
         }
     }
 
-    /// Returns the contained [`Present`] value or computes it from a closure.
+    /// Returns the option contained in `Present` or computes it from a closure.
     ///
     /// # Examples
     ///
@@ -468,7 +474,7 @@ impl<T> Field<T> {
     ///
     /// # Panics
     ///
-    /// Panics if the value is a [`Missing`] or ['None'] with a custom panic message provided by
+    /// Panics if the value is [`Missing`] or `Present(None)`, with a custom panic message provided by
     /// `msg`.
     ///
     /// # Examples
@@ -481,7 +487,7 @@ impl<T> Field<T> {
     ///
     /// ```should_panic
     /// # use optional_field::Field::{*, self};
-    /// let x: Field<Option<&str>> = Missing;
+    /// let x: Field<&str> = Present(None);
     /// x.expect("fruits are healthy"); // panics with `fruits are healthy`
     /// ```
     pub fn expect(self, msg: &str) -> T {
@@ -502,14 +508,14 @@ impl<T> Field<T> {
     ///
     /// ```
     /// # use optional_field::Field::{*, self};
-    /// let x: Field<Option<&str>> = Present(None);
+    /// let x: Field<&str> = Present(None);
     /// assert_eq!(x.expect_present("fruits are healthy"), None);
     /// ```
     ///
     /// ```should_panic
     /// # use optional_field::Field::{*, self};
-    /// let x: Field<Option<&str>> = Missing;
-    /// x.expect("fruits are healthy"); // panics with `fruits are healthy`
+    /// let x: Field<&str> = Missing;
+    /// x.expect_present("fruits are healthy"); // panics with `fruits are healthy`
     /// ```
     pub fn expect_present(self, msg: &str) -> Option<T> {
         match self {
@@ -518,6 +524,17 @@ impl<T> Field<T> {
         }
     }
 
+    /// Transforms a `Field<T>` into a [`Result<T, E>`], mapping
+    /// `Present(Some(v))` to `Ok(v)` and [`Missing`] or `Present(None)` to `Err(err)`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use optional_field::Field::{*, self};
+    /// assert_eq!(Present(Some(2)).ok_or("missing"), Ok(2));
+    /// assert_eq!(Present::<u8>(None).ok_or("missing"), Err("missing"));
+    /// assert_eq!(Missing::<u8>.ok_or("missing"), Err("missing"));
+    /// ```
     pub fn ok_or<E>(self, err: E) -> Result<T, E> {
         match self {
             Present(Some(v)) => Ok(v),
@@ -525,6 +542,17 @@ impl<T> Field<T> {
         }
     }
 
+    /// Transforms a `Field<T>` into a [`Result<Option<T>, E>`], mapping
+    /// `Present(v)` to `Ok(v)` and [`Missing`] to `Err(err)`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use optional_field::Field::{*, self};
+    /// assert_eq!(Present(Some(2)).ok_present_or("missing"), Ok(Some(2)));
+    /// assert_eq!(Present::<u8>(None).ok_present_or("missing"), Ok(None));
+    /// assert_eq!(Missing::<u8>.ok_present_or("missing"), Err("missing"));
+    /// ```
     pub fn ok_present_or<E>(self, err: E) -> Result<Option<T>, E> {
         match self {
             Present(v) => Ok(v),
@@ -532,6 +560,18 @@ impl<T> Field<T> {
         }
     }
 
+    /// Transforms a `Field<T>` into a [`Result<T, E>`], mapping
+    /// `Present(Some(v))` to `Ok(v)` and computing an error for [`Missing`]
+    /// or `Present(None)`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use optional_field::Field::{*, self};
+    /// assert_eq!(Present(Some(2)).ok_or_else(|| "missing"), Ok(2));
+    /// assert_eq!(Present::<u8>(None).ok_or_else(|| "missing"), Err("missing"));
+    /// assert_eq!(Missing::<u8>.ok_or_else(|| "missing"), Err("missing"));
+    /// ```
     pub fn ok_or_else<E, F: FnOnce() -> E>(self, err: F) -> Result<T, E> {
         match self {
             Present(Some(v)) => Ok(v),
@@ -539,6 +579,17 @@ impl<T> Field<T> {
         }
     }
 
+    /// Transforms a `Field<T>` into a [`Result<Option<T>, E>`], mapping
+    /// `Present(v)` to `Ok(v)` and computing an error for [`Missing`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use optional_field::Field::{*, self};
+    /// assert_eq!(Present(Some(2)).ok_present_or_else(|| "missing"), Ok(Some(2)));
+    /// assert_eq!(Present::<u8>(None).ok_present_or_else(|| "missing"), Ok(None));
+    /// assert_eq!(Missing::<u8>.ok_present_or_else(|| "missing"), Err("missing"));
+    /// ```
     pub fn ok_present_or_else<E, F: FnOnce() -> E>(self, err: F) -> Result<Option<T>, E> {
         match self {
             Present(v) => Ok(v),
@@ -546,7 +597,8 @@ impl<T> Field<T> {
         }
     }
 
-    /// Returns [`None`] if the option is [`None`], otherwise returns `fieldb`.
+    /// Returns `fieldb` if `self` is `Present(Some(_))`, `Present(None)` if
+    /// `self` is `Present(None)`, or [`Missing`] if `self` is [`Missing`].
     ///
     /// # Examples
     ///
@@ -567,7 +619,7 @@ impl<T> Field<T> {
     /// let x: Field<u32> = Present(None);
     /// let y: Field<&str> = Present(None);
     /// assert_eq!(x.and(y), Present(None));
-
+    ///
     /// let x: Field<u32> = Missing;
     /// let y: Field<&str> = Missing;
     /// assert_eq!(x.and(y), Missing);
@@ -580,7 +632,7 @@ impl<T> Field<T> {
         }
     }
 
-    /// Returns [`None`] if the option is [`None`], otherwise returns `fieldb`.
+    /// Returns `fieldb` if `self` is `Present(_)`, or [`Missing`] if `self` is [`Missing`].
     ///
     /// # Examples
     ///
@@ -588,23 +640,23 @@ impl<T> Field<T> {
     /// # use optional_field::Field::{*, self};
     /// let x = Present(Some(2));
     /// let y: Field<&str> = Present(None);
-    /// assert_eq!(x.and(y), Present(None));
+    /// assert_eq!(x.and_present(y), Present(None));
     ///
     /// let x: Field<u32> = Present(None);
     /// let y = Present(Some("foo"));
-    /// assert_eq!(x.and(y), Present(None));
+    /// assert_eq!(x.and_present(y), Present(Some("foo")));
     ///
     /// let x = Present(Some(2));
     /// let y = Present(Some("foo"));
-    /// assert_eq!(x.and(y), Present(Some("foo")));
+    /// assert_eq!(x.and_present(y), Present(Some("foo")));
     ///
     /// let x: Field<u32> = Present(None);
     /// let y: Field<&str> = Present(None);
-    /// assert_eq!(x.and(y), Present(None));
-
+    /// assert_eq!(x.and_present(y), Present(None));
+    ///
     /// let x: Field<u32> = Missing;
     /// let y: Field<&str> = Missing;
-    /// assert_eq!(x.and(y), Missing);
+    /// assert_eq!(x.and_present(y), Missing);
     /// ```
     pub fn and_present<U>(self, fieldb: Field<U>) -> Field<U> {
         match self {
@@ -635,7 +687,7 @@ impl<T> Field<T> {
     }
 
     /// Returns [`Missing`] if the field is [`Missing`], otherwise calls `f`
-    /// with the wrapped value and returns the result.
+    /// with the wrapped option and returns the result.
     ///
     /// ```
     /// # use optional_field::Field::{*, self};
@@ -654,8 +706,8 @@ impl<T> Field<T> {
         }
     }
 
-    /// Inserts `value` into the option if it is [`Missing`] or [Present(None)], then
-    /// returns a mutable reference to the contained value.
+    /// Inserts `value` if the field is [`Missing`], then returns a mutable
+    /// reference to the option contained in `Present`.
     ///
     /// # Examples
     ///
@@ -709,8 +761,8 @@ impl<T> Field<T> {
         self.unwrap_present_mut()
     }
 
-    /// Inserts a value computed from `f` into the option if it is [`Missing`] or [Present(None)],
-    /// then returns a mutable reference to the contained value.
+    /// Inserts a value computed from `f` into the option if it is [`Missing`] or
+    /// `Present(None)`, then returns a mutable reference to the contained value.
     ///
     /// # Examples
     ///
@@ -741,8 +793,8 @@ impl<T> Field<T> {
         self.as_mut().unwrap()
     }
 
-    /// Inserts a value computed from `f` into the option if it is [`Missing`] or [Present(None)],
-    /// then returns a mutable reference to the contained value.
+    /// Inserts an option computed from `f` if the field is [`Missing`], then
+    /// returns a mutable reference to the option contained in `Present`.
     ///
     /// # Examples
     ///
@@ -751,10 +803,10 @@ impl<T> Field<T> {
     /// let mut x = Missing;
     ///
     /// {
-    ///     let y: &mut u32 = x.get_or_insert_with(|| 5);
-    ///     assert_eq!(y, &5);
+    ///     let y: &mut Option<u32> = x.get_or_insert_with_present(|| Some(5));
+    ///     assert_eq!(y, &Some(5));
     ///
-    ///     *y = 7;
+    ///     *y = Some(7);
     /// }
     ///
     /// assert_eq!(x, Present(Some(7)));
@@ -772,6 +824,16 @@ impl<T> Field<T> {
 }
 
 impl<T: Default> Field<T> {
+    /// Returns the contained [`Some`] value or the default value for `T`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use optional_field::Field::{*, self};
+    /// assert_eq!(Present(Some(4)).unwrap_or_default(), 4);
+    /// assert_eq!(Present::<u8>(None).unwrap_or_default(), 0);
+    /// assert_eq!(Missing::<u8>.unwrap_or_default(), 0);
+    /// ```
     pub fn unwrap_or_default(self) -> T {
         match self {
             Present(Some(x)) => x,
@@ -779,6 +841,16 @@ impl<T: Default> Field<T> {
         }
     }
 
+    /// Returns the option contained in `Present` or the default value for `Option<T>`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use optional_field::Field::{*, self};
+    /// assert_eq!(Present(Some(4)).unwrap_present_or_default(), Some(4));
+    /// assert_eq!(Present::<u8>(None).unwrap_present_or_default(), None);
+    /// assert_eq!(Missing::<u8>.unwrap_present_or_default(), None);
+    /// ```
     pub fn unwrap_present_or_default(self) -> Option<T> {
         match self {
             Present(x) => x,
@@ -809,18 +881,17 @@ impl<T> From<Option<Option<T>>> for Field<T> {
 }
 
 impl<T: Copy> Field<&T> {
-    /// Maps a `Field<&T>` to a `Field<T>` by copying the contents of the
-    /// option.
+    /// Maps a `Field<&T>` to a `Field<T>` by copying the contained value.
     ///
     /// # Examples
     ///
     /// ```
     /// # use optional_field::Field::*;
     /// let x = 12;
-    /// let opt_x = Some(&x);
-    /// assert_eq!(opt_x, Some(&12));
-    /// let copied = opt_x.copied();
-    /// assert_eq!(copied, Some(12));
+    /// let field_x = Present(Some(&x));
+    /// assert_eq!(field_x, Present(Some(&12)));
+    /// let copied = field_x.copied();
+    /// assert_eq!(copied, Present(Some(12)));
     /// ```
     pub fn copied(self) -> Field<T> {
         self.map(|&t| t)
@@ -828,17 +899,15 @@ impl<T: Copy> Field<&T> {
 }
 
 impl<T: Copy> Field<&mut T> {
-    /// Maps a `Field<&mut T>` to an `Field<T>` by copying the contents of the
-    /// option.
+    /// Maps a `Field<&mut T>` to a `Field<T>` by copying the contained value.
     ///
     /// # Examples
     ///
     /// ```
     /// # use optional_field::Field::*;
     /// let mut x = 12;
-    /// let opt_x = Present(Some(&x));
-    /// assert_eq!(opt_x, Present(Some(&x)));
-    /// let copied = opt_x.copied();
+    /// let field_x = Present(Some(&mut x));
+    /// let copied = field_x.copied();
     /// assert_eq!(copied, Present(Some(12)));
     /// ```
     pub fn copied(self) -> Field<T> {
@@ -847,7 +916,7 @@ impl<T: Copy> Field<&mut T> {
 }
 
 impl<T: Clone> Field<&T> {
-    /// Maps a `Field<&T>` to a `Field<T>` by cloning the contents .
+    /// Maps a `Field<&T>` to a `Field<T>` by cloning the contained value.
     ///
     /// # Examples
     ///
@@ -865,16 +934,15 @@ impl<T: Clone> Field<&T> {
 }
 
 impl<T: Clone> Field<&mut T> {
-    /// Maps a `Field<&mut T>` to a `Field<T>` by cloning the contents.
+    /// Maps a `Field<&mut T>` to a `Field<T>` by cloning the contained value.
     ///
     /// # Examples
     ///
     /// ```
     /// # use optional_field::Field::*;
     /// let mut x = 12;
-    /// let opt_x = Present(Some(&mut x));
-    /// assert_eq!(opt_x, Present(Some(&mut 12)));
-    /// let cloned = opt_x.cloned();
+    /// let field_x = Present(Some(&mut x));
+    /// let cloned = field_x.cloned();
     /// assert_eq!(cloned, Present(Some(12)));
     /// ```
     pub fn cloned(self) -> Field<T> {
@@ -928,12 +996,12 @@ impl<T> Field<T>
 where
     T: Clone + PartialEq,
 {
-    /// Returns a new Field<T> which is the difference between
+    /// Returns a new `Field<T>` which is the difference between
     /// `Self` and `other`.
     ///
     /// Assumes `Self` is the current value and `other` is the "new" value,
-    /// it evaluates if the value has changed and if so returns a field
-    /// with the new value.
+    /// it returns `other` only when `other` is `Present(Some(_))` and the value
+    /// has changed. [`Missing`] and `Present(None)` are returned as [`Missing`].
     ///
     /// # Examples
     ///
@@ -946,6 +1014,8 @@ where
     /// assert_eq!(Missing, old.delta(&Missing));
     /// // The value has changed
     /// assert_eq!(Present(Some("new")), old.delta(&Present(Some("new"))));
+    /// // Null is not returned as a delta
+    /// assert_eq!(Missing, old.delta(&Present(None)));
     /// ```
     pub fn delta(&self, other: &Field<T>) -> Field<T> {
         if self != other && other.has_value() {

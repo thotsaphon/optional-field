@@ -1,3 +1,5 @@
+//! Serde integration macros for the `optional-field` crate.
+
 extern crate proc_macro;
 
 mod util;
@@ -8,7 +10,8 @@ use syn::{parse::Parser, Attribute, Field, Meta, NestedMeta, Path, Type};
 
 use util::apply_function_to_struct_and_enum_fields;
 
-/// Add `skip_serializing_if = "Field::is_missing"` and `default` annotations to [`optional_field::Field`] fields.
+/// Add `skip_serializing_if = "optional_field::Field::is_missing"` and `default`
+/// annotations to `optional_field::Field` fields.
 ///
 /// The attribute can be added to structs and enums.
 ///
@@ -23,7 +26,8 @@ pub fn serde_optional_fields(_args: TokenStream, input: TokenStream) -> TokenStr
     TokenStream::from(res)
 }
 
-/// Add the skip_serializing_if annotation to each field of the struct
+/// Add serde annotations to `optional_field::Field` fields that do not already
+/// define them.
 fn add_serde_optional_fields(field: &mut Field) -> Result<(), String> {
     if let Type::Path(path) = &field.ty {
         if is_field(&path.path) {
