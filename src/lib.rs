@@ -880,6 +880,26 @@ impl<T> From<Option<Option<T>>> for Field<T> {
     }
 }
 
+impl<T: std::fmt::Display> std::fmt::Display for Field<T> {
+    /// Formats the field value.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use optional_field::Field::{self, *};
+    /// assert_eq!(format!("{}", Field::Present(Some(42))), "42");
+    /// assert_eq!(format!("{}", Field::Present::<i32>(None)), "null");
+    /// assert_eq!(format!("{}", Field::<i32>::Missing), "missing");
+    /// ```
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Missing => write!(f, "missing"),
+            Present(None) => write!(f, "null"),
+            Present(Some(val)) => write!(f, "{}", val),
+        }
+    }
+}
+
 impl<T: Copy> Field<&T> {
     /// Maps a `Field<&T>` to a `Field<T>` by copying the contained value.
     ///
