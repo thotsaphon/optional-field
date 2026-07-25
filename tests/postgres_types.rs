@@ -64,13 +64,20 @@ mod to_sql {
     }
 
     #[test]
-    fn encodes_missing_as_null() {
+    fn rejects_binding_missing() {
         let field: Field<i32> = Missing;
         let mut out = bytes::BytesMut::new();
 
-        let result = field.to_sql(&Type::INT4, &mut out).unwrap();
+        let result = field.to_sql(&Type::INT4, &mut out);
 
-        assert!(matches!(result, IsNull::Yes));
+        let err = match result {
+            Err(e) => e,
+            Ok(_) => panic!("expected error, got Ok"),
+        };
+        assert_eq!(
+            err.to_string(),
+            "Field::Missing cannot be bound as a SQL parameter"
+        );
         assert!(out.is_empty());
     }
 
